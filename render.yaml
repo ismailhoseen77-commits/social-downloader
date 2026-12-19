@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: social-downloader
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: MAX_DURATION_SECONDS
+        value: "1800"
+      - key: MAX_FILESIZE_BYTES
+        value: "209715200"

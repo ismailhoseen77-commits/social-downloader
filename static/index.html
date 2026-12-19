@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video Downloader — TikTok, YouTube, Facebook, Instagram</title>
+<meta name="description" content="TikTok, YouTube, Facebook, Instagram, X, Pinterest, Reddit video/photo download — nijer ba onumoti thaka content-er jonno.">
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    background:linear-gradient(160deg,#14102e,#241547 55%,#3b1454);color:#fff;min-height:100vh}
+  .wrap{max-width:640px;margin:0 auto;padding:24px 16px 48px}
+  h1{font-size:28px;margin:12px 0 4px;text-align:center}
+  .sub{text-align:center;opacity:.85;margin:0 0 20px;font-size:15px}
+  .card{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.15);
+    border-radius:18px;padding:18px;backdrop-filter:blur(6px)}
+  label{font-weight:600;display:block;margin-bottom:8px}
+  .row{display:flex;gap:8px}
+  input[type=url]{flex:1;min-width:0;padding:14px;border-radius:12px;border:2px solid transparent;
+    font-size:16px;color:#111}
+  input[type=url]:focus{outline:none;border-color:#a78bfa}
+  button{cursor:pointer;border:0;border-radius:12px;font-weight:700;font-size:16px}
+  #go{background:#7c3aed;color:#fff;padding:14px 20px}
+  #go:disabled{opacity:.55}
+  #paste{background:rgba(255,255,255,.15);color:#fff;padding:14px 14px}
+  .badge{display:inline-block;margin-top:10px;padding:4px 12px;border-radius:999px;
+    background:rgba(255,255,255,.16);font-size:13px}
+  .platforms{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:16px 0 0}
+  .platforms span{background:rgba(255,255,255,.12);padding:5px 11px;border-radius:999px;font-size:13px}
+  #err{display:none;margin-top:14px;background:#7f1d1d;border-radius:12px;padding:12px 14px;font-size:15px}
+  #result{display:none;margin-top:18px}
+  #thumb{width:100%;border-radius:14px;display:block;background:#000}
+  #title{font-size:18px;margin:12px 0 4px;word-break:break-word}
+  .meta{opacity:.85;font-size:14px;margin:0 0 14px}
+  h2{font-size:16px;margin:18px 0 8px}
+  .fmt{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;
+    background:#fff;color:#1e1b3a;padding:13px 16px;margin:8px 0;text-align:left}
+  .fmt small{opacity:.65;font-weight:500}
+  .fmt .dl{background:#7c3aed;color:#fff;border-radius:9px;padding:7px 14px;font-size:14px;white-space:nowrap}
+  .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px}
+  .photos a{display:block;border-radius:12px;overflow:hidden;background:#000}
+  .photos img{width:100%;height:110px;object-fit:cover;display:block}
+  .notice{margin-top:22px;font-size:13px;line-height:1.6;opacity:.85;text-align:center}
+  .spin{display:none;text-align:center;margin-top:16px;font-size:15px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>⬇️ Video / Photo Downloader</h1>
+  <p class="sub">ভিডিও বা ছবির লিংক বসাও, ডাউনলোড করো<br>Paste a link, download the video or photo</p>
+
+  <div class="card">
+    <label for="url">লিংক বসাও / Paste link</label>
+    <div class="row">
+      <input id="url" type="url" inputmode="url" placeholder="https://www.tiktok.com/@.../video/..." autocomplete="off">
+      <button id="paste" type="button">Paste</button>
+    </div>
+    <span class="badge" id="badge" style="display:none"></span>
+    <div class="row" style="margin-top:12px">
+      <button id="go" type="button" style="flex:1">ডাউনলোড খুঁজুন / Find download</button>
+    </div>
+    <div class="spin" id="spin">⏳ খুঁজছি… / Searching…</div>
+    <div id="err"></div>
+
+    <div id="result">
+      <img id="thumb" alt="">
+      <p id="title"></p>
+      <p class="meta" id="meta"></p>
+      <h2>🎬 ভিডিও / Video quality</h2>
+      <div id="formats"></div>
+      <div id="photoBox">
+        <h2>🖼️ ছবি / Photos (tap to download)</h2>
+        <div class="photos" id="photos"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="platforms">
+    <span>TikTok</span><span>YouTube</span><span>Facebook</span><span>Instagram</span>
+    <span>X</span><span>Pinterest</span><span>Reddit</span><span>Vimeo</span><span>আরো…</span>
+  </div>
+
+  <p class="notice">
+    ⚠️ শুধু নিজের ভিডিও/ছবি অথবা যেটা ডাউনলোডের অনুমতি আছে, সেটাই ডাউনলোড করো।
+    অন্যের কপিরাইট করা কনটেন্ট অনুমতি ছাড়া ব্যবহার করা যাবে না।<br>
+    Only download your own content or content you have permission to download.
+    Private / login-required videos cannot be downloaded.
+  </p>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const PLATFORMS = [["tiktok.","TikTok"],["youtube.","YouTube"],["youtu.be","YouTube"],
+ ["facebook.","Facebook"],["fb.watch","Facebook"],["instagram.","Instagram"],
+ ["twitter.","X (Twitter)"],["x.com","X (Twitter)"],["pinterest.","Pinterest"],
+ ["pin.it","Pinterest"],["reddit.","Reddit"],["vimeo.","Vimeo"],["dailymotion.","Dailymotion"],
+ ["twitch.","Twitch"],["threads.","Threads"],["snapchat.","Snapchat"]];
+let currentUrl = "";
+
+function detect(u){ try{ const h=new URL(u).hostname.toLowerCase();
+  for(const [n,name] of PLATFORMS) if(h.includes(n)) return name; return "Other / অন্যান্য";
+}catch(e){ return null; } }
+
+$("url").addEventListener("input", e => {
+  const p = detect(e.target.value.trim());
+  $("badge").style.display = p ? "inline-block" : "none";
+  if(p) $("badge").textContent = "📌 " + p;
+});
+$("paste").onclick = async () => {
+  try{ $("url").value = await navigator.clipboard.readText();
+       $("url").dispatchEvent(new Event("input")); }
+  catch(e){ $("url").focus(); }
+};
+function fmtSize(b){ if(!b) return ""; const mb=b/1048576;
+  return mb>=1 ? mb.toFixed(1)+" MB" : Math.round(b/1024)+" KB"; }
+function fmtDur(s){ if(!s) return ""; s=Math.round(s);
+  return Math.floor(s/60)+":"+String(s%60).padStart(2,"0"); }
+function showErr(m){ $("err").textContent = "❌ " + m; $("err").style.display="block"; }
+
+$("go").onclick = async () => {
+  const url = $("url").value.trim();
+  $("err").style.display="none"; $("result").style.display="none";
+  if(!url){ showErr("আগে লিংক বসাও / Paste a link first."); return; }
+  $("go").disabled = true; $("spin").style.display="block";
+  try{
+    const r = await fetch("/api/info", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body:JSON.stringify({url})});
+    const data = await r.json();
+    if(!r.ok) throw new Error(data.error || "Error");
+    currentUrl = url;
+    $("thumb").src = data.thumbnail || "";
+    $("thumb").style.display = data.thumbnail ? "block" : "none";
+    $("title").textContent = data.title;
+    $("meta").textContent = [data.platform, data.uploader, fmtDur(data.duration)]
+      .filter(Boolean).join(" • ");
+    const box = $("formats"); box.innerHTML = "";
+    if(!data.formats.length)
+      box.innerHTML = "<p>কোনো ভিডিও ফরম্যাট পাওয়া যায়নি / No video formats found.</p>";
+    for(const f of data.formats){
+      const b = document.createElement("button"); b.className="fmt";
+      b.innerHTML = "<span>"+f.label+" <small>"+f.ext.toUpperCase()+" "+
+        fmtSize(f.filesize)+"</small></span><span class='dl'>⬇ Download</span>";
+      b.onclick = () => { location.href = "/api/download?url="+
+        encodeURIComponent(currentUrl)+"&format_id="+encodeURIComponent(f.format_id); };
+      box.appendChild(b);
+    }
+    const pb = $("photos"); pb.innerHTML = "";
+    $("photoBox").style.display = data.photos.length ? "block" : "none";
+    for(const p of data.photos){
+      const a = document.createElement("a");
+      a.href = "/api/photo?url=" + encodeURIComponent(p.url);
+      const img = document.createElement("img"); img.src = p.url; img.loading="lazy"; img.alt="photo";
+      a.appendChild(img); pb.appendChild(a);
+    }
+    $("result").style.display="block";
+  }catch(e){ showErr(e.message); }
+  finally{ $("go").disabled=false; $("spin").style.display="none"; }
+};
+$("url").addEventListener("keydown", e => { if(e.key==="Enter") $("go").click(); });
+</script>
+</body>
+</html>
