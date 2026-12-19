@@ -105,19 +105,50 @@ def rate_limit(ip: str, bucket: str, limit: int, window: int = 600):
         dq.append(now)
 
 
-def ydl_opts(**extra):
+def is_youtube(url: str) -> bool:
+    host = (urllib.parse.urlparse(url or "").hostname or "").lower()
+    return "youtube.com" in host or host == "youtu.be" or host.endswith(".youtu.be")
+
+
+def ydl_opts(url: str = "", **extra):
     opts = {
         "quiet": True, "no_warnings": True, "noplaylist": True,
-        "socket_timeout": 30, "retries": 3, "nocheckcertificate": False,
+        "socket_timeout": 30, "retries": 3, "fragment_retries": 3,
+        "extractor_retries": 2, "nocheckcertificate": False,
         # Never use the visitor's cookies/credentials.
         "cookiefile": None,
     }
+    if is_youtube(url):
+        # YouTube often bot-blocks datacenter/server IPs on the default web
+        # client. Ask yt-dlp to also try alternative player clients that can
+        # work without cookies or a PO token; whichever client answers wins.
+        # (No cookie/credential support is added — by design.)
+        opts["extractor_args"] = {"youtube": {
+            "player_client": ["default", "web_safari", "android_vr", "tv"],
+        }}
+        opts["retries"] = 5
+        opts["fragment_retries"] = 5
+        opts["extractor_retries"] = 3
     opts.update(extra)
     return opts
 
 
-def friendly_error(e: Exception) -> UserError:
+def friendly_error(e: Exception, url: str = "") -> UserError:
     msg = str(e).lower()
+    # YouTube bot-check on a server IP: say so plainly instead of a generic
+    # error, and point the user at platforms that usually work.
+    if is_youtube(url) and any(s in msg for s in (
+            "sign in to confirm", "not a bot", "bot", "403", "429",
+            "po token", "potoken", "http error 403", "too many requests")):
+        return UserError(
+            "YouTube ei server-ke block koreche (bot check), tai ekhon YouTube "
+            "video download hocche na. TikTok / Facebook / Instagram link try "
+            "korun, ba pore abar try korun / YouTube is blocking this server "
+            "(bot check), so YouTube downloads may not work right now. Try a "
+            "TikTok / Facebook / Instagram link, or try again later.", 502)
+    if "not a bot" in msg or ("sign in to confirm" in msg and "age" not in msg):
+        return UserError("Platform server-ke block koreche (bot check), pore abar try korun / "
+                         "The platform blocked the server (bot check); please try again later.", 502)
     if any(s in msg for s in ("timed out", "timeout", "connection", "network", "temporary failure")):
         return UserError("Platform theke info ante deri hocche, ektu pore abar try korun / "
                          "The platform took too long to respond; please try again shortly.", 502)
@@ -137,14 +168,168 @@ def friendly_error(e: Exception) -> UserError:
                      "Could not fetch this link; check it and try again.", 502)
 
 
+def _is_watermarked(f: dict) -> bool:
+    text = f"{f.get('format_note') or ''} {f.get('format_id') or ''}".lower()
+    if any(s in text for s in ("non-watermark", "no watermark", "no-watermark",
+                                "without watermark", "watermark-free")):
+        return False
+    return "watermark" in text
+
+
+def _codec_score(f: dict) -> int:
+    # Prefer widely playable codecs when quality/size are otherwise equal.
+    v = str(f.get("vcodec") or "").lower()
+    if v.startswith(("h264", "avc")):
+        return 3
+    if v.startswith(("h265", "hevc", "bytevc")):
+        return 2
+    if v.startswith(("vp9", "vp09")):
+        return 1
+    return 0
+
+
+def clean_formats(info: dict) -> list:
+    """Turn raw yt-dlp formats into a short, de-duplicated button list.
+
+    - Exact/near duplicates (same quality + ext + approx size, e.g. TikTok
+      CDN mirrors "-0"/"-1" and h264-vs-h265 twins) collapse to the best one.
+    - Watermarked variants are dropped when a clean variant exists.
+    - Portrait quality uses the short side (576x1024 -> 540p-ish, not 1024p).
+    - Audio-only is labelled clearly, with bitrate when known/estimable.
+    - Formats with no useful info (no dimensions, no size, no bitrate)
+      are hidden unless nothing better exists.
+    """
+    duration = info.get("duration")
+    raw, seen_ids = [], set()
+    for f in info.get("formats") or []:
+        fid = str(f.get("format_id") or "")
+        if not fid or fid in seen_ids:
+            continue
+        seen_ids.add(fid)
+        if f.get("protocol") in ("mhtml",) or "storyboard" in str(f.get("format_note") or "").lower():
+            continue
+        has_v = f.get("vcodec") not in (None, "none")
+        has_a = f.get("acodec") not in (None, "none")
+        if not has_v and not has_a:
+            continue
+        size = f.get("filesize") or f.get("filesize_approx")
+        if size and size > MAX_FILESIZE:
+            continue
+        width, height = f.get("width"), f.get("height")
+        quality = min(width, height) if (width and height) else (height or width)
+        if quality:  # snap to the usual ladder (576-wide TikTok -> 540p)
+            for rung in (144, 240, 360, 480, 540, 720, 1080, 1440, 2160):
+                if abs(quality - rung) <= 0.1 * rung:
+                    quality = rung
+                    break
+        raw.append({
+            "format_id": fid, "ext": (f.get("ext") or "mp4").lower(),
+            "height": height or 0, "quality": quality or 0,
+            "has_video": has_v, "has_audio": has_a, "filesize": size,
+            "abr": f.get("abr"), "tbr": f.get("tbr"), "fps": f.get("fps"),
+            "watermarked": _is_watermarked(f), "_codec": _codec_score(f),
+            "_note": str(f.get("format_note") or ""),
+        })
+
+    # Downloads must be watermark-free: watermarked variants are excluded
+    # entirely, never offered as a button.
+    if any(x["has_video"] and x["watermarked"] for x in raw) and \
+            not any(x["has_video"] and not x["watermarked"] for x in raw):
+        raise UserError(
+            "Ei video shudhu watermark shoho pawa jacche, watermark chara "
+            "download ekhon sombhob na. Onno link try korun / This video is "
+            "only available with a watermark, so a watermark-free download "
+            "is not possible right now. Please try another link.", 502)
+    raw = [x for x in raw if not x["watermarked"]]
+
+    # Hide entries with no useful info when better-described ones exist.
+    def useful(x):
+        return bool(x["quality"] or x["filesize"] or x["abr"] or x["tbr"])
+    if any(useful(x) for x in raw):
+        raw = [x for x in raw if useful(x) or not x["has_video"]]
+
+    def score(x):
+        return (x["has_video"] and x["has_audio"], x["_codec"],
+                bool(x["filesize"]), x["tbr"] or 0, x["filesize"] or 0)
+
+    def approx_same_size(a, b):
+        if not a or not b:
+            return True  # unknown size duplicates a known one at same quality
+        return abs(a - b) <= max(300 * 1024, 0.15 * max(a, b))
+
+    kept = []
+    for x in sorted(raw, key=score, reverse=True):
+        dup = False
+        for k in kept:
+            if x["has_video"] and k["has_video"]:
+                if (x["quality"] == k["quality"] and x["ext"] == k["ext"]
+                        and x["has_audio"] == k["has_audio"]
+                        and approx_same_size(x["filesize"], k["filesize"])):
+                    dup = True
+                    break
+            elif not x["has_video"] and not k["has_video"]:
+                # Audio: dedupe by ext + bitrate bucket (16 kbps steps);
+                # unknown-bitrate audio duplicates any same-ext audio.
+                xa, ka = x["abr"] or x["tbr"], k["abr"] or k["tbr"]
+                if x["ext"] == k["ext"] and (not xa or not ka
+                                              or abs(xa - ka) <= 16):
+                    dup = True
+                    break
+        if not dup:
+            kept.append(x)
+
+    # A video-only entry is redundant if the same quality already has sound.
+    combined_q = {x["quality"] for x in kept
+                  if x["has_video"] and x["has_audio"]}
+    kept = [x for x in kept if not (x["has_video"] and not x["has_audio"]
+                                     and x["quality"] in combined_q)]
+
+    videos = sorted((x for x in kept if x["has_video"]),
+                    key=lambda x: (x["quality"], x["filesize"] or 0), reverse=True)
+    audios = sorted((x for x in kept if not x["has_video"]),
+                    key=lambda x: (x["abr"] or x["tbr"] or 0), reverse=True)[:3]
+
+    out = []
+    for x in videos + audios:
+        if x["has_video"]:
+            label = f"{x['quality']}p" if x["quality"] else "Video"
+            if x["fps"] and x["fps"] > 30:
+                label += f"{int(round(x['fps']))}"
+            if not x["has_audio"]:
+                label += " (sound merge hobe / audio will be merged)"
+        else:
+            abr = x["abr"] or x["tbr"]
+            if not abr and x["filesize"] and duration:
+                abr = x["filesize"] * 8 / duration / 1000  # estimate kbps
+            label = "Audio only / শুধু অডিও"
+            if abr:
+                label += f" — {int(round(abr))} kbps"
+        out.append({
+            "format_id": x["format_id"], "label": label, "ext": x["ext"],
+            "height": x["height"], "has_video": x["has_video"],
+            "has_audio": x["has_audio"], "filesize": x["filesize"],
+            "_tbr": x["tbr"],
+        })
+
+    # Same label twice (e.g. two 540p bitrates): disambiguate with bitrate.
+    counts = {}
+    for o in out:
+        counts[o["label"]] = counts.get(o["label"], 0) + 1
+    for o in out:
+        if counts[o["label"]] > 1 and o["_tbr"]:
+            o["label"] += f" • {int(round(o['_tbr']))} kbps"
+        del o["_tbr"]
+    return out[:12]
+
+
 def fetch_info(url: str) -> dict:
     try:
-        with yt_dlp.YoutubeDL(ydl_opts(skip_download=True)) as ydl:
+        with yt_dlp.YoutubeDL(ydl_opts(url, skip_download=True)) as ydl:
             info = ydl.extract_info(url, download=False)
     except UserError:
         raise
     except Exception as e:
-        raise friendly_error(e)
+        raise friendly_error(e, url)
     if info is None:
         raise UserError("Kichu pawa jayni / Nothing found at this link.", 404)
     if info.get("_type") == "playlist" or "entries" in info:
@@ -157,33 +342,7 @@ def fetch_info(url: str) -> dict:
         raise UserError(f"Video onek lomba (max {MAX_DURATION // 60} minute) / "
                         f"Video too long (max {MAX_DURATION // 60} minutes).", 413)
 
-    formats, seen = [], set()
-    for f in info.get("formats") or []:
-        fid = str(f.get("format_id") or "")
-        if not fid or fid in seen or f.get("protocol") in ("mhtml",):
-            continue
-        vcodec, acodec = f.get("vcodec"), f.get("acodec")
-        has_v, has_a = vcodec not in (None, "none"), acodec not in (None, "none")
-        if not has_v and not has_a:
-            continue
-        size = f.get("filesize") or f.get("filesize_approx")
-        if size and size > MAX_FILESIZE:
-            continue
-        seen.add(fid)
-        height = f.get("height")
-        label = (f"{height}p" if height else (f.get("format_note") or "Audio"))
-        if has_v and not has_a:
-            label += " (video only, sound merge hobe)"
-        if has_a and not has_v:
-            label = f"Audio {f.get('abr') or ''}kbps".strip()
-        formats.append({
-            "format_id": fid, "label": label, "ext": f.get("ext") or "mp4",
-            "height": height or 0, "has_video": has_v, "has_audio": has_a,
-            "filesize": size,
-        })
-    # Best combined first, then by height
-    formats.sort(key=lambda x: (x["has_video"] and x["has_audio"], x["height"]), reverse=True)
-    formats = formats[:24]
+    formats = clean_formats(info)
     if not formats:
         # Direct media file / extractor with a single stream
         formats = [{"format_id": "best", "label": "Best quality / সেরা কোয়ালিটি",
@@ -212,6 +371,14 @@ def fetch_info(url: str) -> dict:
 
 
 def download_to_temp(url: str, format_id: str):
+    # Watermark-free only, even if a watermarked format_id is requested
+    # directly (TikTok's watermarked variant has format_id "download").
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if "watermark" in format_id.lower() or ("tiktok" in host and format_id == "download"):
+        raise UserError(
+            "Watermark shoho download deya hoy na, watermark chara quality "
+            "bechhe nin / Watermarked downloads are not offered; please pick "
+            "a watermark-free quality.", 400)
     if format_id == "best":
         selector = "bv*+ba/b"
     elif format_id == "audio":
@@ -222,6 +389,7 @@ def download_to_temp(url: str, format_id: str):
         raise UserError("Format sothik na / Invalid format.")
     tmp = tempfile.mkdtemp(prefix="dl-")
     opts = ydl_opts(
+        url,
         format=selector,
         outtmpl=os.path.join(tmp, "%(title).80s.%(ext)s"),
         max_filesize=MAX_FILESIZE,
@@ -233,7 +401,7 @@ def download_to_temp(url: str, format_id: str):
             info = ydl.extract_info(url, download=True)
             path = ydl.prepare_filename(info)
     except Exception as e:
-        raise friendly_error(e)
+        raise friendly_error(e, url)
     # Merged file may have .mp4 extension instead of prepared name
     if not os.path.exists(path):
         files = [os.path.join(tmp, f) for f in os.listdir(tmp)]
