@@ -124,7 +124,7 @@ def ydl_opts(url: str = "", **extra):
         # work without cookies or a PO token; whichever client answers wins.
         # (No cookie/credential support is added — by design.)
         opts["extractor_args"] = {"youtube": {
-            "player_client": ["default", "web_safari", "android_vr", "tv"],
+            "player_client": ["default", "android_vr"],
         }}
         opts["retries"] = 5
         opts["fragment_retries"] = 5
@@ -343,7 +343,16 @@ def fetch_info(url: str) -> dict:
                         f"Video too long (max {MAX_DURATION // 60} minutes).", 413)
 
     formats = clean_formats(info)
-    if not formats:
+    # Clear headline options Ismail asked for, on every platform with media:
+    # High Quality video (best merged, capped 1080p for size/speed) + MP3.
+    headline = [
+        {"format_id": "hq", "label": "⭐ High Quality Video / সেরা ভিডিও (1080p পর্যন্ত)",
+         "ext": "mp4", "height": 1080, "has_video": True, "has_audio": True, "filesize": None},
+        {"format_id": "mp3", "label": "🎵 Audio MP3 / শুধু গান-অডিও (MP3)",
+         "ext": "mp3", "height": 0, "has_video": False, "has_audio": True, "filesize": None},
+    ]
+    formats = headline + [f for f in formats if f["format_id"] not in ("hq", "mp3")]
+    if len(formats) == 2:
         # Direct media file / extractor with a single stream
         formats = [{"format_id": "best", "label": "Best quality / সেরা কোয়ালিটি",
                     "ext": info.get("ext") or "mp4", "height": info.get("height") or 0,
@@ -379,10 +388,14 @@ def download_to_temp(url: str, format_id: str):
             "Watermark shoho download deya hoy na, watermark chara quality "
             "bechhe nin / Watermarked downloads are not offered; please pick "
             "a watermark-free quality.", 400)
-    if format_id == "best":
-        selector = "bv*+ba/b"
-    elif format_id == "audio":
+    postprocessors = []
+    if format_id in ("best", "hq"):
+        selector = ("bv*[ext=mp4][height<=1080]+ba[ext=m4a]/"
+                    "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b")
+    elif format_id in ("audio", "mp3"):
         selector = "ba/b"
+        postprocessors = [{"key": "FFmpegExtractAudio",
+                           "preferredcodec": "mp3", "preferredquality": "192"}]
     elif re.fullmatch(r"[\w.\-+]{1,64}", format_id):
         selector = f"{format_id}+ba/{format_id}/b"  # merge audio if video-only
     else:
@@ -394,6 +407,7 @@ def download_to_temp(url: str, format_id: str):
         outtmpl=os.path.join(tmp, "%(title).80s.%(ext)s"),
         max_filesize=MAX_FILESIZE,
         merge_output_format="mp4",
+        postprocessors=postprocessors,
         restrictfilenames=True,
     )
     try:
@@ -447,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
             elif parsed.path == "/api/health":
-                self.send_json({"ok": True, "yt_dlp": yt_dlp.version.__version__})
+                self.send_json({"ok": True, "version": "2026-12-23-mp3-hq", "yt_dlp": yt_dlp.version.__version__})
             elif parsed.path == "/api/download":
                 qs = urllib.parse.parse_qs(parsed.query)
                 url = validate_public_url((qs.get("url") or [""])[0])
