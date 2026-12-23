@@ -326,8 +326,8 @@ def clean_formats(info: dict) -> list:
 def fetch_info(url: str) -> dict:
     # YouTube: different player clients get blocked differently per server
     # IP, so try several in turn; first that returns formats wins.
-    attempts = ([["default"], ["tv"], ["android_vr"], ["web_embedded"],
-                 ["ios"], ["mweb"], ["tv_embedded"]] if is_youtube(url) else [None])
+    attempts = ([["default"], ["tv"], ["android_vr"], ["web_embedded"]]
+                if is_youtube(url) else [None])
     info, last_err = None, None
     for clients in attempts:
         try:
