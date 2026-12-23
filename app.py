@@ -164,8 +164,9 @@ def friendly_error(e: Exception, url: str = "") -> UserError:
     if "sign in to confirm" in msg or "bot" in msg or "403" in msg:
         return UserError("Platform server-ke block koreche, pore abar try korun / "
                          "The platform blocked the server; please try again later.", 502)
+    detail = re.sub(r"https?://\S+", "<url>", str(e))[:300]
     return UserError("Download info ana jayni, link check kore abar try korun / "
-                     "Could not fetch this link; check it and try again.", 502)
+                     f"Could not fetch this link; check it and try again. [{detail}]", 502)
 
 
 def _is_watermarked(f: dict) -> bool:
