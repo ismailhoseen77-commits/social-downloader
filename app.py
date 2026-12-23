@@ -110,7 +110,7 @@ def is_youtube(url: str) -> bool:
     return "youtube.com" in host or host == "youtu.be" or host.endswith(".youtu.be")
 
 
-def ydl_opts(url: str = "", **extra):
+def ydl_opts(url: str = "", clients=None, **extra):
     opts = {
         "quiet": True, "no_warnings": True, "noplaylist": True,
         "socket_timeout": 30, "retries": 3, "fragment_retries": 3,
@@ -124,7 +124,7 @@ def ydl_opts(url: str = "", **extra):
         # work without cookies or a PO token; whichever client answers wins.
         # (No cookie/credential support is added — by design.)
         opts["extractor_args"] = {"youtube": {
-            "player_client": ["default", "android_vr"],
+            "player_client": clients or ["default"],
         }}
         opts["retries"] = 5
         opts["fragment_retries"] = 5
@@ -324,13 +324,22 @@ def clean_formats(info: dict) -> list:
 
 
 def fetch_info(url: str) -> dict:
-    try:
-        with yt_dlp.YoutubeDL(ydl_opts(url, skip_download=True)) as ydl:
-            info = ydl.extract_info(url, download=False)
-    except UserError:
-        raise
-    except Exception as e:
-        raise friendly_error(e, url)
+    # YouTube: different player clients get blocked differently per server
+    # IP, so try several in turn; first that returns formats wins.
+    attempts = ([["default"], ["tv"], ["android_vr"], ["web_embedded"],
+                 ["ios"], ["mweb"], ["tv_embedded"]] if is_youtube(url) else [None])
+    info, last_err = None, None
+    for clients in attempts:
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts(url, clients=clients, skip_download=True)) as ydl:
+                info = ydl.extract_info(url, download=False)
+            if info and (info.get("formats") or info.get("entries")):
+                break
+            last_err = Exception("no formats")
+        except Exception as e:
+            last_err = e
+    if info is None or not (info.get("formats") or info.get("entries")):
+        raise friendly_error(last_err or Exception("no formats"), url)
     if info is None:
         raise UserError("Kichu pawa jayni / Nothing found at this link.", 404)
     if info.get("_type") == "playlist" or "entries" in info:
@@ -462,7 +471,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(data)
             elif parsed.path == "/api/health":
-                self.send_json({"ok": True, "version": "2026-12-23-mp3-hq", "yt_dlp": yt_dlp.version.__version__})
+                pot = False
+                try:
+                    with urllib.request.urlopen("http://127.0.0.1:4416/ping", timeout=3) as r:
+                        pot = r.status == 200
+                except Exception:
+                    pass
+                self.send_json({"ok": True, "version": "2026-12-23-mp3-hq2",
+                                "yt_dlp": yt_dlp.version.__version__, "pot_provider": pot})
             elif parsed.path == "/api/download":
                 qs = urllib.parse.parse_qs(parsed.query)
                 url = validate_public_url((qs.get("url") or [""])[0])
